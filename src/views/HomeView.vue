@@ -36,6 +36,7 @@
       <vue-turnstile
         ref="turnstile"
         site-key="0x4AAAAAAB1lVqRw6UCgT_O-"
+        action="faucet-claim"
         v-model="token"
       />
 
@@ -71,7 +72,6 @@ const addressVal = ref("");
 const token = ref("");
 const loading = ref(false);
 const turnstile: any = ref(null);
-const solBalance = ref(0);
 
 const networkList = ref([
   {
@@ -99,34 +99,19 @@ watchEffect(() => {
   }
 });
 
-// watch(
-//   [addressVal, networkVal],
-//   ([_addressVal, _networkVal]) => {
-//     getBalance();
-//   },
-//   { immediate: true }
-// );
-
-// async function getBalance() {
-//   console.log('addressVal', addressVal.value);
-//   console.log('networkVal', networkVal.value);
-
-//   if (!addressVal.value) return (solBalance.value = 0);
-//   if (networkVal.value !== 'testnet.v1') return;
-//   const connection = new Connection('https://solana-mainnet.g.alchemy.com/v2/6BzorHtAxXZTGVDOxuzQ9rCk_q_qpXgj');
-//   try {
-//     const publicKey = new PublicKey(addressVal.value);
-//     const balance = await connection.getBalance(publicKey);
-//     solBalance.value = balance / 1e9;
-//     console.log('solBalance', solBalance.value);
-//   } catch (error) {
-//     console.log('Unable to get mainnet wallet balance');
-//   }
-// }
-
 const handleChange = (value: string) => {
   if (loading.value) return;
   router.push({ query: { network: value } });
+};
+
+// A random ID that stays in this browser. The faucet uses it for its limit per device.
+const getDeviceId = () => {
+  let id = localStorage.getItem("faucet-device-id");
+  if (!id) {
+    id = crypto.randomUUID();
+    localStorage.setItem("faucet-device-id", id);
+  }
+  return id;
 };
 
 const handleClaim = async () => {
@@ -138,7 +123,9 @@ const handleClaim = async () => {
   const network = networkList.value.find(
     (item: any) => item.value === networkVal.value
   );
-  const url = `${network?.faucetApi}/airdrop/${addressVal.value}/${amount}/${token.value}`;
+  const url = `${network?.faucetApi}/airdrop/${addressVal.value}/${amount}/${
+    token.value
+  }?device=${getDeviceId()}`;
   apis
     .getAirdrop(url)
     .then((res: any) => {
@@ -150,8 +137,11 @@ const handleClaim = async () => {
         const tx = res.data.replace(/\n/g, "").replace("Signature: ", "");
         console.log("tx", tx);
 
-        notification.success({
-          message: "Airdrop was successful!",
+        const pending = res.status === "pending";
+        notification[pending ? "info" : "success"]({
+          message: pending
+            ? "Airdrop sent. It is waiting for confirmation."
+            : "Airdrop was successful!",
           description: () => {
             return h("a", {
               href: network?.explorer(tx),
@@ -175,13 +165,13 @@ const handleClaim = async () => {
     .catch((error) => {
       loading.value = false;
       console.error(error);
-      if (error.status == 401) {
-        message.error(error.data.error);
-      } else if (error.status == 429) {
-        message.error(error.data.message);
-      } else {
-        message.error("Airdrop failed");
-      }
+      message.error(
+        error?.data?.error || error?.data?.message || "Airdrop failed"
+      );
+    })
+    .finally(() => {
+      // Each token is good for one request only.
+      turnstile.value?.reset();
     });
 };
 </script>
